@@ -1,0 +1,40 @@
+
+name: Azphel-Gluecksrabe
+
+on:
+  schedule:
+    - cron: "0 8,17 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  check-codes:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Repository laden
+        uses: actions/checkout@v4
+
+      - name: Python vorbereiten
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Geschenkcodes prüfen
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+        run: python bot.py
+
+      - name: Bereits gesendete Codes speichern
+        run: |
+          if [ -f sent_codes.json ]; then
+            git config user.name "Azphel-Gluecksrabe"
+            git config user.email "actions@github.com"
+            git add sent_codes.json
+            if ! git diff --cached --quiet; then
+              git commit -m "Gesendete Codes speichern"
+              git push
+            fi
+          fi
