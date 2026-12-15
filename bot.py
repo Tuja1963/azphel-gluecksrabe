@@ -2,45 +2,63 @@
 import json
 import os
 import re
+import html
 import urllib.request
 from html.parser import HTMLParser
 
-BASE = "https://lounge.plaync.com/"
-WEBHOOK = os.environ["DISCORD_WEBHOOK"]
+APP_ID = "3393110"
+API_URL = (
+    "https://api.steampowered.com/"
+    "ISteamNews/GetNewsForApp/v2/"
+    f"?appid={APP_ID}&count=100&maxlength=0"
+)
 STATE_FILE = "sent_codes.json"
 
 
-class PageParser(HTMLParser):
+class TextParser(HTMLParser):
     def __init__(self):
         super().__init__()
-        self.links = []
-        self.text = []
-
-    def handle_starttag(self, tag, attrs):
-        if tag == "a":
-            href = dict(attrs).get("href", "")
-            if href:
-                self.links.append(href)
+        self.parts = []
 
     def handle_data(self, data):
-        self.text.append(data)
+        self.parts.append(data)
 
 
-def fetch(url):
+def fetch_news():
     request = urllib.request.Request(
-        url,
-        headers={"User-Agent": "Mozilla/5.0 AzphelGluecksrabe/1.0"}
+        API_URL,
+        headers={"User-Agent": "AzphelGluecksrabe/1.0"}
     )
     with urllib.request.urlopen(request, timeout=30) as response:
-        return response.read().decode("utf-8", errors="replace")
+        data = json.loads(response.read().decode("utf-8"))
+
+    items = data.get("appnews", {}).get("newsitems", [])
+    if not items:
+        raise RuntimeError("Steam hat keine AION2-Nachrichten geliefert.")
+
+    return items
+
+
+def extract_code(content):
+    parser = TextParser()
+    parser.feed(content or "")
+    text = html.unescape(" ".join(parser.parts))
+    text = re.sub(r"\s+", " ", text)
+
+    match = re.search(
+        r"Coupon\s*Code\s*[:：]?\s*([A-Z0-9]{6,32})",
+        text,
+        re.IGNORECASE
+    )
+    return match.group(1).upper() if match else None
 
 
 def read_state():
-    try:
-        with open(STATE_FILE, "r", encoding="utf-8") as file:
-            return set(json.load(file))
-    except (FileNotFoundError, json.JSONDecodeError):
-        return set()
+    if not os.path.exists(STATE_FILE):
+        return None
+
+    with open(STATE_FILE, "r", encoding="utf-8") as file:
+        return set(json.load(file))
 
 
 def save_state(codes):
@@ -49,71 +67,61 @@ def save_state(codes):
 
 
 def send_discord(code, url):
+    webhook = os.environ.get("DISCORD_WEBHOOK")
+    if not webhook:
+        raise RuntimeError("Das Discord-Geheimnis fehlt.")
+
     message = (
         "🐦‍⬛ **Azphel-Glücksrabe – neuer AION2-Geschenkcode!**\n"
         f"🎁 Code: `{code}`\n"
         f"Quelle: {url}"
     )
+
     payload = json.dumps({"content": message}).encode("utf-8")
     request = urllib.request.Request(
-        WEBHOOK,
+        webhook,
         data=payload,
         headers={"Content-Type": "application/json"},
         method="POST"
     )
+
     with urllib.request.urlopen(request, timeout=30) as response:
         if response.status not in (200, 204):
             raise RuntimeError("Discord hat die Nachricht nicht bestätigt.")
 
 
 def main():
-    html = fetch(BASE)
-    home = PageParser()
-    home.feed(html)
+    items = fetch_news()
+    known = read_state()
 
-    links = set()
-    for link in home.links:
-        match = re.search(r"/feed/\d+", link)
-        if match:
-            links.add("https://lounge.plaync.com" + match.group(0))
+    found = []
 
-    if not links:
-        raise RuntimeError("Keine PURPLE-Beiträge gefunden. Abruf prüfen.")
+    for item in items:
+        code = extract_code(item.get("contents", ""))
+        if code:
+            url = (
+                "https://store.steampowered.com/news/app/"
+                f"{APP_ID}/view/{item.get('gid', '')}"
+            )
+            found.append((code, url))
 
-    sent = read_state()
+    if known is None:
+        known = {code for code, url in found}
+        save_state(known)
+        print("Erster Lauf: vorhandene Codes gespeichert.")
+        print("Es wurden keine alten Codes verschickt.")
+        return
 
-    for url in sorted(links):
-        page_html = fetch(url)
-        page = PageParser()
-        page.feed(page_html)
-        text = " ".join(page.text)
-        text = re.sub(r"\s+", " ", text)
-
-        if "AION2" not in text.upper():
-            continue
-
-        if not any(author in text for author in
-                   ("AION2 Official", "Trends Bot")):
-            continue
-
-        match = re.search(
-            r"Coupon\s*Code\s*[:：]?\s*([A-Z0-9]{6,32})",
-            text,
-            re.IGNORECASE
-        )
-
-        if not match:
-            continue
-
-        code = match.group(1).upper()
-
-        if code in sent:
+    for code, url in reversed(found):
+        if code in known:
             continue
 
         send_discord(code, url)
-        sent.add(code)
-        save_state(sent)
-        print("Neuer Code veröffentlicht:", code)
+        known.add(code)
+        save_state(known)
+        print("Neuer Geschenkcode veröffentlicht:", code)
+
+    print("Steam-Prüfung abgeschlossen.")
 
 
 if __name__ == "__main__":
