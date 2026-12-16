@@ -46,7 +46,7 @@ def extract_code(content):
     text = re.sub(r"\s+", " ", text)
 
     match = re.search(
-        r"Coupon\s*Code\s*[:：]?\s*([A-Z0-9]{6,32})",
+        r"Coupon\s*Code\s*[:：|｜]?\s*([A-Z0-9]{6,32})",
         text,
         re.IGNORECASE
     )
