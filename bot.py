@@ -77,10 +77,14 @@ def save_state(codes):
 
 
 def send_discord(code, url):
-    webhook = os.environ.get("DISCORD_WEBHOOK")
+    token = os.environ.get("DISCORD_BOT_TOKEN")
+    channel_id = os.environ.get("DISCORD_CHANNEL_ID")
 
-    if not webhook:
-        raise RuntimeError("Das Discord-Geheimnis fehlt.")
+    if not token:
+        raise RuntimeError("DISCORD_BOT_TOKEN fehlt.")
+
+    if not channel_id:
+        raise RuntimeError("DISCORD_CHANNEL_ID fehlt.")
 
     message = (
         "🐦‍⬛ **Azphel-Glücksrabe – neuer AION2-Geschenkcode!**\n"
@@ -93,9 +97,13 @@ def send_discord(code, url):
     ).encode("utf-8")
 
     request = urllib.request.Request(
-        webhook,
+        f"https://discord.com/api/v10/channels/{channel_id}/messages",
         data=payload,
-        headers={"Content-Type": "application/json"},
+        headers={
+            "Authorization": f"Bot {token}",
+            "Content-Type": "application/json",
+            "User-Agent": "AzphelGluecksrabe/1.0"
+        },
         method="POST"
     )
 
@@ -103,7 +111,7 @@ def send_discord(code, url):
         with urllib.request.urlopen(request, timeout=30) as response:
             print("Discord-Antwort:", response.status)
 
-            if response.status not in (200, 204):
+            if response.status not in (200, 201):
                 raise RuntimeError(
                     "Discord hat die Nachricht nicht bestätigt."
                 )
@@ -116,7 +124,7 @@ def send_discord(code, url):
             details = error.read().decode("utf-8", errors="replace")
             print("Antwort von Discord:", details)
         except Exception:
-            print("Die Discord-Fehlerantwort konnte nicht gelesen werden.")
+            print("Discord-Fehlerantwort konnte nicht gelesen werden.")
 
         raise RuntimeError(
             "Discord hat den Versand abgelehnt."
