@@ -4,6 +4,7 @@ import os
 import re
 import html
 import urllib.request
+import urllib.error
 
 APP_ID = "3393110"
 
@@ -30,9 +31,7 @@ def fetch_news():
     print("Steam-Nachrichten geladen:", len(items))
 
     if not items:
-        raise RuntimeError(
-            "Steam hat keine AION2-Nachrichten geliefert."
-        )
+        raise RuntimeError("Steam hat keine AION2-Nachrichten geliefert.")
 
     print("Neueste Titel:")
     for item in items[:10]:
@@ -43,16 +42,9 @@ def fetch_news():
 
 def clean_content(content):
     text = html.unescape(content or "")
-
-    # HTML-Formatierungen entfernen
     text = re.sub(r"<[^>]*>", " ", text)
-
-    # Steam-Formatierungen wie [p], [b], [/td] entfernen
     text = re.sub(r"\[[^\]]*\]", " ", text)
-
-    # Mehrfache Leerzeichen zusammenfassen
     text = re.sub(r"\s+", " ", text)
-
     return text
 
 
@@ -107,11 +99,35 @@ def send_discord(code, url):
         method="POST"
     )
 
-    with urllib.request.urlopen(request, timeout=30) as response:
-        if response.status not in (200, 204):
-            raise RuntimeError(
-                "Discord hat die Nachricht nicht bestätigt."
-            )
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            print("Discord-Antwort:", response.status)
+
+            if response.status not in (200, 204):
+                raise RuntimeError(
+                    "Discord hat die Nachricht nicht bestätigt."
+                )
+
+    except urllib.error.HTTPError as error:
+        print("DISCORD-FEHLER")
+        print("HTTP-Status:", error.code)
+
+        try:
+            details = error.read().decode("utf-8", errors="replace")
+            print("Antwort von Discord:", details)
+        except Exception:
+            print("Die Discord-Fehlerantwort konnte nicht gelesen werden.")
+
+        raise RuntimeError(
+            "Discord hat den Versand abgelehnt."
+        ) from None
+
+    except urllib.error.URLError as error:
+        print("Verbindungsfehler zu Discord:", error.reason)
+
+        raise RuntimeError(
+            "Discord konnte nicht erreicht werden."
+        ) from None
 
 
 def main():
@@ -121,18 +137,15 @@ def main():
     found = []
 
     for item in items:
-        title = item.get("title", "")
-        content = item.get("contents", "")
-
-        code = extract_code(content)
+        code = extract_code(item.get("contents", ""))
 
         if code:
-            url = (
+            article_url = (
                 "https://store.steampowered.com/news/app/"
                 f"{APP_ID}/view/{item.get('gid', '')}"
             )
 
-            found.append((code, url))
+            found.append((code, article_url))
             print("Erkannten Geschenkcode:", code)
 
     print("Insgesamt erkannte Codes:", len(found))
@@ -145,16 +158,19 @@ def main():
         print("Es wurden keine alten Codes verschickt.")
         return
 
-    for code, url in reversed(found):
+    for code, article_url in reversed(found):
         if code in known:
             print("Bereits bekannt:", code)
             continue
 
-        send_discord(code, url)
+        print("Sende Code an Discord:", code)
+
+        send_discord(code, article_url)
+
         known.add(code)
         save_state(known)
 
-        print("Neuer Geschenkcode veröffentlicht:", code)
+        print("Erfolgreich an Discord gesendet:", code)
 
     print("Steam-Prüfung abgeschlossen.")
 
