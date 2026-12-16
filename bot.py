@@ -4,24 +4,16 @@ import os
 import re
 import html
 import urllib.request
-from html.parser import HTMLParser
 
 APP_ID = "3393110"
+
 API_URL = (
     "https://api.steampowered.com/"
     "ISteamNews/GetNewsForApp/v2/"
     f"?appid={APP_ID}&count=100&maxlength=0"
 )
+
 STATE_FILE = "sent_codes.json"
-
-
-class TextParser(HTMLParser):
-    def __init__(self):
-        super().__init__()
-        self.parts = []
-
-    def handle_data(self, data):
-        self.parts.append(data)
 
 
 def fetch_news():
@@ -29,41 +21,43 @@ def fetch_news():
         API_URL,
         headers={"User-Agent": "AzphelGluecksrabe/1.0"}
     )
+
     with urllib.request.urlopen(request, timeout=30) as response:
         data = json.loads(response.read().decode("utf-8"))
 
     items = data.get("appnews", {}).get("newsitems", [])
 
     print("Steam-Nachrichten geladen:", len(items))
-    print("Neueste Titel:")
-    for item in items[:10]:
-        print("-", item.get("title", ""))
-
-    coupon_posts = [
-        item for item in items
-        if "coupon" in item.get("title", "").lower()
-    ]
-
-    print("Coupon-Beiträge gefunden:", len(coupon_posts))
-
-    for item in coupon_posts:
-        print("Coupon-Titel:", item.get("title", ""))
-        print("Coupon-Inhalt:")
-        print(item.get("contents", "")[:3000])
 
     if not items:
         raise RuntimeError(
             "Steam hat keine AION2-Nachrichten geliefert."
         )
 
+    print("Neueste Titel:")
+    for item in items[:10]:
+        print("-", item.get("title", ""))
+
     return items
 
 
-def extract_code(content):
-    parser = TextParser()
-    parser.feed(content or "")
-    text = html.unescape(" ".join(parser.parts))
+def clean_content(content):
+    text = html.unescape(content or "")
+
+    # HTML-Formatierungen entfernen
+    text = re.sub(r"<[^>]*>", " ", text)
+
+    # Steam-Formatierungen wie [p], [b], [/td] entfernen
+    text = re.sub(r"\[[^\]]*\]", " ", text)
+
+    # Mehrfache Leerzeichen zusammenfassen
     text = re.sub(r"\s+", " ", text)
+
+    return text
+
+
+def extract_code(content):
+    text = clean_content(content)
 
     match = re.search(
         r"Coupon\s*Code\s*[:：|｜]?\s*([A-Z0-9]{6,32})",
@@ -71,7 +65,10 @@ def extract_code(content):
         re.IGNORECASE
     )
 
-    return match.group(1).upper() if match else None
+    if match:
+        return match.group(1).upper()
+
+    return None
 
 
 def read_state():
@@ -124,13 +121,17 @@ def main():
     found = []
 
     for item in items:
-        code = extract_code(item.get("contents", ""))
+        title = item.get("title", "")
+        content = item.get("contents", "")
+
+        code = extract_code(content)
 
         if code:
             url = (
                 "https://store.steampowered.com/news/app/"
                 f"{APP_ID}/view/{item.get('gid', '')}"
             )
+
             found.append((code, url))
             print("Erkannten Geschenkcode:", code)
 
@@ -139,6 +140,7 @@ def main():
     if known is None:
         known = {code for code, url in found}
         save_state(known)
+
         print("Erster Lauf: vorhandene Codes gespeichert.")
         print("Es wurden keine alten Codes verschickt.")
         return
@@ -151,6 +153,7 @@ def main():
         send_discord(code, url)
         known.add(code)
         save_state(known)
+
         print("Neuer Geschenkcode veröffentlicht:", code)
 
     print("Steam-Prüfung abgeschlossen.")
