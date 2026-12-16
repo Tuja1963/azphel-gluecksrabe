@@ -2,6 +2,9 @@
 name: Azphel-Gluecksrabe
 
 on:
+  push:
+    branches:
+      - main
   schedule:
     - cron: "0 8,17 * * *"
   workflow_dispatch:
@@ -36,11 +39,13 @@ jobs:
           if [ -f sent_codes.json ]; then
             git config user.name "Azphel-Gluecksrabe"
             git config user.email "actions@github.com"
+
             git add sent_codes.json
 
             if ! git diff --cached --quiet; then
               git commit -m "Gesendete Codes speichern"
-              git pull --rebase origin "$GITHUB_REF_NAME"
+              git fetch origin "$GITHUB_REF_NAME"
+              git rebase "origin/$GITHUB_REF_NAME"
               git push origin "HEAD:$GITHUB_REF_NAME"
             fi
           fi
