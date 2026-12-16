@@ -33,8 +33,28 @@ def fetch_news():
         data = json.loads(response.read().decode("utf-8"))
 
     items = data.get("appnews", {}).get("newsitems", [])
+
+    print("Steam-Nachrichten geladen:", len(items))
+    print("Neueste Titel:")
+    for item in items[:10]:
+        print("-", item.get("title", ""))
+
+    coupon_posts = [
+        item for item in items
+        if "coupon" in item.get("title", "").lower()
+    ]
+
+    print("Coupon-Beiträge gefunden:", len(coupon_posts))
+
+    for item in coupon_posts:
+        print("Coupon-Titel:", item.get("title", ""))
+        print("Coupon-Inhalt:")
+        print(item.get("contents", "")[:3000])
+
     if not items:
-        raise RuntimeError("Steam hat keine AION2-Nachrichten geliefert.")
+        raise RuntimeError(
+            "Steam hat keine AION2-Nachrichten geliefert."
+        )
 
     return items
 
@@ -50,6 +70,7 @@ def extract_code(content):
         text,
         re.IGNORECASE
     )
+
     return match.group(1).upper() if match else None
 
 
@@ -68,6 +89,7 @@ def save_state(codes):
 
 def send_discord(code, url):
     webhook = os.environ.get("DISCORD_WEBHOOK")
+
     if not webhook:
         raise RuntimeError("Das Discord-Geheimnis fehlt.")
 
@@ -77,7 +99,10 @@ def send_discord(code, url):
         f"Quelle: {url}"
     )
 
-    payload = json.dumps({"content": message}).encode("utf-8")
+    payload = json.dumps(
+        {"content": message}
+    ).encode("utf-8")
+
     request = urllib.request.Request(
         webhook,
         data=payload,
@@ -87,7 +112,9 @@ def send_discord(code, url):
 
     with urllib.request.urlopen(request, timeout=30) as response:
         if response.status not in (200, 204):
-            raise RuntimeError("Discord hat die Nachricht nicht bestätigt.")
+            raise RuntimeError(
+                "Discord hat die Nachricht nicht bestätigt."
+            )
 
 
 def main():
@@ -98,12 +125,16 @@ def main():
 
     for item in items:
         code = extract_code(item.get("contents", ""))
+
         if code:
             url = (
                 "https://store.steampowered.com/news/app/"
                 f"{APP_ID}/view/{item.get('gid', '')}"
             )
             found.append((code, url))
+            print("Erkannten Geschenkcode:", code)
+
+    print("Insgesamt erkannte Codes:", len(found))
 
     if known is None:
         known = {code for code, url in found}
@@ -114,6 +145,7 @@ def main():
 
     for code, url in reversed(found):
         if code in known:
+            print("Bereits bekannt:", code)
             continue
 
         send_discord(code, url)
